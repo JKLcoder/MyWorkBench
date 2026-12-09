@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release*/
+.pyinstaller/
+bridge-bin/
+*.log
+.DS_Store
+samples/test-*.xlsx
+samples/*.tmp
+samples/reloadtest.*

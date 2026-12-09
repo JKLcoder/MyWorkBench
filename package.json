@@ -1,0 +1,64 @@
+{
+  "name": "my-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A multi-Excel workbench with live two-way sync and extended table views",
+  "main": "main/index.js",
+  "scripts": {
+    "dev": "concurrently -k -n vite,electron -c cyan,green \"npm:dev:vite\" \"npm:dev:electron\"",
+    "dev:vite": "vite",
+    "dev:electron": "wait-on http://localhost:5173 && cross-env NODE_ENV=development node main/launch.js",
+    "build": "tsc --noEmit && vite build",
+    "start": "cross-env NODE_ENV=production node main/launch.js",
+    "bridge:install": "python -m pip install pywin32",
+    "bridge:freeze": "python -m PyInstaller --onefile --name com_bridge --distpath bridge-bin --workpath .pyinstaller --specpath .pyinstaller --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32com.client --hidden-import win32com.client.gencache bridge/com_bridge.py",
+    "package": "npm run build && npm run bridge:freeze && electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.myworkbench.app",
+    "productName": "MyWorkBench",
+    "copyright": "Copyright © 2026",
+    "directories": {
+      "output": "release-r5"
+    },
+    "files": [
+      "dist/**/*",
+      "main/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bridge-bin/com_bridge.exe",
+        "to": "bridge-bin/com_bridge.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "asar": true,
+    "npmRebuild": false
+  },
+  "dependencies": {
+    "ag-grid-community": "32.3.3",
+    "ag-grid-react": "32.3.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "concurrently": "9.1.0",
+    "cross-env": "7.0.3",
+    "electron": "31.7.7",
+    "electron-builder": "^26.18.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.11",
+    "wait-on": "8.0.1"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "views": [
+    {
+      "id": "view-1796803595153",
+      "name": "默认视图",
+      "groupBy": "状态",
+      "selectedCategories": [
+        "完成",
+        "待办",
+        "进行中"
+      ],
+      "sortByGroup": false,
+      "conditionalFormats": []
+    }
+  ],
+  "activeViewId": "view-1796803595153"
+}
