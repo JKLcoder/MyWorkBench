@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AgGridReact } from 'ag-grid-react';
-import type { CellValueChangedEvent, ColDef, IHeaderParams } from 'ag-grid-community';
+import type {
+  CellEditingStartedEvent,
+  CellValueChangedEvent,
+  ColDef,
+  ColumnResizedEvent,
+  ICellEditorParams,
+  IHeaderParams,
+} from 'ag-grid-community';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-quartz.css';
 import type { CellValue, ConditionalRule, OptionColumn } from '../types';
+import UrlCellRenderer from './UrlCellRenderer';
 
 export type DisplayRow = { sourceIndex: number; values: CellValue[] };
 
@@ -21,6 +29,8 @@ type Props = {
   rules: ConditionalRule[];
   optionColumns: OptionColumn[];
   grouping: GroupingState;
+  columnWidths: Record<string, number>;
+  onColumnWidthsChange: (widths: Record<string, number>) => void;
   onGroupingChange: (next: GroupingState) => void;
   onCellChanged: (sourceIndex: number, colIndex: number, value: unknown) => void;
 };
@@ -63,6 +73,19 @@ function categoryLabel(value: CellValue): string {
   return String(value);
 }
 
+// AG Grid 在 wrapText + autoHeight 模式下渲染单元格文本里的 \n 时会多算出行高，
+// 导致两个换行内容之间出现空白行（数据本身并没有空行）。这里在显示层把所有换行
+// 统一压成单个空格，让文本纯靠列宽自动折行，从根本上消除行内空白行。
+// 原始数据 rows 不改动，写回 Excel 仍按 sourceIndex/colIndex 定位，不受影响。
+function cleanForDisplay(value: CellValue): CellValue {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n+/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function matchesRule(value: string, rule: ConditionalRule): boolean {
   const target = rule.value.trim();
   if (!target) return false;
@@ -91,6 +114,24 @@ function tint(hex: string): string {
   return `rgba(${r}, ${g}, ${b}, 0.24)`;
 }
 
+const DEFAULT_COLUMN_WIDTH = 120;
+const MIN_COLUMN_WIDTH = 70;
+// 行号列：默认更窄，且允许拖窄（此前 minWidth 等于默认宽 64，往里拖会被卡住，看起来像“拖不动”）。
+const ROW_NUMBER_WIDTH = 44;
+const ROW_NUMBER_MIN_WIDTH = 30;
+// 稳定的引用：内联对象会让 AG Grid 在每次渲染时重新处理列宽，导致拖拽后被拉回默认宽度。
+const DEFAULT_COL_DEF: ColDef = { sortable: true, filter: true, resizable: true };
+
+function savedWidth(
+  widths: Record<string, number>,
+  colId: string,
+  fallback: number = DEFAULT_COLUMN_WIDTH,
+  min: number = MIN_COLUMN_WIDTH,
+): number {
+  const value = widths[colId];
+  return typeof value === 'number' && Number.isFinite(value) && value >= min ? value : fallback;
+}
+
 export default function GridPanel({
   columns,
   rows,
@@ -98,12 +139,32 @@ export default function GridPanel({
   rules,
   optionColumns,
   grouping,
+  columnWidths,
+  onColumnWidthsChange,
   onGroupingChange,
   onCellChanged,
 }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // 用户拖动列边界结束时，把当前所有数据列宽回传保存。
+  // 过滤 api 来源，避免我们在恢复/重建列定义时再次触发回写造成循环。
+  const handleColumnResized = useCallback(
+    (event: ColumnResizedEvent) => {
+      if (!event.finished || event.source === 'api') return;
+      const widths: Record<string, number> = {};
+      for (const item of event.api.getColumnState()) {
+        const isDataCol = /^c\d+$/.test(item.colId);
+        const isRowNumberCol = item.colId === '__excelRow';
+        if ((isDataCol || isRowNumberCol) && typeof item.width === 'number') {
+          widths[item.colId] = item.width;
+        }
+      }
+      onColumnWidthsChange(widths);
+    },
+    [onColumnWidthsChange],
+  );
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -136,6 +197,17 @@ export default function GridPanel({
     () => new Set(optionColumns.map((item) => item.column)),
     [optionColumns],
   );
+
+  // 数据验证（Excel 下拉）列的选项表：列名 -> 可选值。
+  const optionValues = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const item of optionColumns) {
+      if (Array.isArray(item.options) && item.options.length) {
+        map.set(item.column, item.options);
+      }
+    }
+    return map;
+  }, [optionColumns]);
 
   const openMenu = useCallback((column: string, element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
@@ -183,35 +255,72 @@ export default function GridPanel({
     [onGroupingChange, grouping.sortByGroup],
   );
 
+  // 只有包含网址的列才启用链接渲染器，其余列继续走 AG Grid 默认渲染，
+  // 避免为每一格都实例化 React 组件带来的开销。
+  const linkColumnIndexes = useMemo(() => {
+    const result = new Set<number>();
+    for (const row of displayRows) {
+      for (let index = 0; index < columns.length; index += 1) {
+        if (result.has(index)) continue;
+        const value = row.values[index];
+        if (typeof value === 'string' && /https?:\/\/|www\./i.test(value)) result.add(index);
+      }
+    }
+    return result;
+  }, [displayRows, columns]);
+
   const columnDefs = useMemo<ColDef[]>(
     () => [
       {
         field: '__excelRow',
         headerName: '行',
-        width: 64,
-        minWidth: 64,
+        width: savedWidth(columnWidths, '__excelRow', ROW_NUMBER_WIDTH, ROW_NUMBER_MIN_WIDTH),
+        minWidth: ROW_NUMBER_MIN_WIDTH,
+        maxWidth: 160,
         editable: false,
         pinned: 'left',
+        resizable: true,
         cellClass: 'row-number',
       },
-      ...columns.map((name, index) => ({
-        field: `c${index}`,
-        headerName: name,
-        headerComponent: ColumnHeader,
-        headerComponentParams: {
-          isOption: optionNames.has(name),
-          isActive: grouping.groupBy === name,
-          onOpenMenu: openMenu,
-        },
-        editable: true,
-        sortable: true,
-        filter: true,
-        resizable: true,
-        minWidth: 120,
-        flex: 1,
-      })),
+      ...columns.map((name, index) => {
+        const options = optionValues.get(name);
+        return {
+          field: `c${index}`,
+          headerName: name,
+          headerComponent: ColumnHeader,
+          headerComponentParams: {
+            isOption: optionNames.has(name),
+            isActive: grouping.groupBy === name,
+            onOpenMenu: openMenu,
+          },
+          editable: true,
+          sortable: true,
+          filter: true,
+          resizable: true,
+          wrapText: true,
+          autoHeight: true,
+          // 数据验证（下拉）列用下拉编辑器，与 Excel 的体验一致：只能从选项里选。
+          // 其余列用多行 textarea 弹窗编辑器（默认 agTextCellEditor 是单行 input，
+          // 长文本进入编辑后会被压成一行、行高塌缩，且换行结构容易丢失）。
+          cellEditor: options ? 'agSelectCellEditor' : 'agLargeTextCellEditor',
+          cellEditorPopup: !options,
+          cellEditorParams: options
+            ? (params: ICellEditorParams) => {
+                const values = [...options];
+                // 单元格当前值可能不在验证列表里（历史数据或被手工改过），
+                // 把它临时并入选项，避免打开下拉后当前值丢失、一保存就被清空。
+                const current = typeof params.value === 'string' ? params.value.trim() : '';
+                if (current && !values.includes(current)) values.unshift(current);
+                return { values };
+              }
+            : { rows: 10, cols: 60, maxLength: 100000 },
+          minWidth: MIN_COLUMN_WIDTH,
+          width: savedWidth(columnWidths, `c${index}`),
+          ...(linkColumnIndexes.has(index) ? { cellRenderer: UrlCellRenderer } : {}),
+        };
+      }),
     ],
-    [columns, optionNames, grouping.groupBy, openMenu],
+    [columns, optionNames, optionValues, grouping.groupBy, openMenu, columnWidths, linkColumnIndexes],
   );
 
   const rowData = useMemo(
@@ -219,7 +328,7 @@ export default function GridPanel({
       displayRows.map((row) => {
         const item: Record<string, CellValue> = { __excelRow: row.sourceIndex + 2 };
         columns.forEach((_column, index) => {
-          item[`c${index}`] = row.values[index] ?? '';
+          item[`c${index}`] = cleanForDisplay(row.values[index] ?? '');
         });
         return item;
       }),
@@ -249,6 +358,25 @@ export default function GridPanel({
     const excelRow = Number(event.data?.__excelRow);
     if (Number.isNaN(colIndex) || Number.isNaN(excelRow)) return;
     onCellChanged(excelRow - 2, colIndex, event.newValue);
+  };
+
+  // 下拉列进入编辑时自动展开选项列表，省去再点一次箭头。
+  // AG Grid 的下拉编辑器是自定义 combobox（非原生 select），只能通过模拟
+  // mousedown 触发展开；找不到对应元素时静默跳过，退化为手动点箭头。
+  const handleCellEditingStarted = (event: CellEditingStartedEvent) => {
+    const field = event.colDef.field;
+    if (!field || !field.startsWith('c')) return;
+    const name = columns[Number(field.slice(1))];
+    if (!name || !optionValues.has(name)) return;
+    setTimeout(() => {
+      const wrapper = document.querySelector<HTMLElement>(
+        '.ag-cell-inline-editing .ag-picker-field-wrapper',
+      );
+      if (!wrapper) return;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        wrapper.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+      }
+    }, 50);
   };
 
   const toggleCategory = (label: string) => {
@@ -284,9 +412,12 @@ export default function GridPanel({
         <AgGridReact
           rowData={rowData}
           columnDefs={columnDefs}
-          defaultColDef={{ sortable: true, filter: true, resizable: true }}
+          defaultColDef={DEFAULT_COL_DEF}
+          headerHeight={32}
           getRowStyle={getRowStyle}
           onCellValueChanged={handleCellValueChanged}
+          onCellEditingStarted={handleCellEditingStarted}
+          onColumnResized={handleColumnResized}
           animateRows={false}
           suppressDragLeaveHidesColumns
         />

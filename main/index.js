@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -198,6 +198,29 @@ function registerIpc() {
     mainWindow?.close();
     return true;
   });
+  // 用系统默认浏览器打开外部链接。只放行 http/https，
+  // 防止通过 file:// 或自定义协议触发本地程序。
+  ipcMain.handle('shell:openExternal', async (_event, url) => {
+    if (typeof url !== 'string' || !isSafeWebUrl(url)) {
+      return { opened: false, reason: 'blocked' };
+    }
+    try {
+      await shell.openExternal(url);
+      return { opened: true };
+    } catch (error) {
+      log('openExternal failed', error);
+      return { opened: false, reason: String(error && error.message ? error.message : error) };
+    }
+  });
+}
+
+function isSafeWebUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function createWindow() {
@@ -220,6 +243,22 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(projectRoot, 'dist', 'index.html'));
   }
+
+  // 兜底：应用内任何 window.open / target="_blank" 都不新开 Electron 窗口，
+  // 统一交给系统浏览器；非 http/https 协议直接拒绝。
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeWebUrl(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  // 兜底：阻止页面自身被导航到外部网址（例如误点未拦截的链接）。
+  // 只放行应用自身来源，其余一律交给系统浏览器。
+  const internalPrefix = isDev ? 'http://localhost:5173' : 'file://';
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith(internalPrefix)) return;
+    event.preventDefault();
+    if (isSafeWebUrl(url)) shell.openExternal(url);
+  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;

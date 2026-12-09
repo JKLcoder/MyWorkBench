@@ -334,7 +334,8 @@ button, input, select { font: inherit; }
 
 .grid-empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); }
 
-.row-number { color: #9ca3af; background: #f9fafb; text-align: center; }
+/* 行号列：左右内边距收窄，让较窄的列宽也能完整显示行号 */
+.row-number { color: #9ca3af; background: #f9fafb; text-align: center; padding: 0 4px !important; }
 
 .statusbar {
   height: 28px;
@@ -354,3 +355,106 @@ button, input, select { font: inherit; }
 .status-error { color: #b91c1c; }
 
 .status-loading { color: var(--accent); }
+
+/* AG Grid 自动换行下的行距修正。
+   Quartz 主题会把 .ag-cell 的 line-height 继承为默认行高（约 41px），
+   一旦开启 wrapText + autoHeight，单元格内每一行文字都被撑到 41px 高，
+   视觉上就像两行之间夹了一个空行。这里恢复为正常文本行高，
+   行高仍由 autoHeight 按内容真实高度自动计算。 */
+.ag-theme-quartz .ag-cell,
+.ag-theme-quartz .ag-cell-wrapper {
+  line-height: 1.5 !important;
+}
+
+/* Quartz 主题默认把单元格竖线设为透明（--ag-cell-horizontal-border: solid transparent），
+   列与列之间没有分隔线，看起来像“单元格没有线”。这里恢复为浅灰竖线，
+   并把行线颜色统一为同一浅灰，让横竖网格线保持一致。 */
+.ag-theme-quartz {
+  --ag-cell-horizontal-border: solid #e2e5ea !important;
+  --ag-row-border-color: #e2e5ea !important;
+}
+
+/* 规则弹窗 */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.32);
+}
+
+.modal {
+  width: 360px;
+  padding: 18px;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
+}
+
+.modal-title {
+  margin-bottom: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modal-field > span {
+  flex: none;
+  width: 56px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.modal-field .select,
+.modal-field .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* 状态栏里的工作表切换（仅多工作表时出现） */
+.statusbar-sheet {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+/* 单元格内的可点击链接 */
+.cell-links {
+  /* 自定义渲染器脱离了 .ag-cell 的换行上下文，这里自行保证折行与行距 */
+  display: block;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.cell-link {
+  color: #2563eb;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cell-link:hover {
+  color: #1d4ed8;
+}

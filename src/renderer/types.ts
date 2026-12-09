@@ -20,6 +20,8 @@ export type ViewConfig = {
 export type WorkbenchConfig = {
   views: ViewConfig[];
   activeViewId: string | null;
+  /** 每个工作表的数据列宽：{ [工作表名]: { [列字段名]: 像素宽度 } } */
+  columnWidths?: Record<string, Record<string, number>>;
 };
 
 export type WorkbookInfo = {

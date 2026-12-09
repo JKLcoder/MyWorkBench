@@ -36,6 +36,7 @@ export default function App() {
     value: '',
     color: '#ffd8a8',
   });
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
 
   const tabsRef = useRef(tabs);
   useEffect(() => {
@@ -255,18 +256,6 @@ export default function App() {
     }
   };
 
-  const handleCreateView = () => {
-    if (!active) return;
-    const name = window.prompt('新视图名称', `视图 ${active.config.views.length + 1}`);
-    if (!name || !name.trim()) return;
-    const base = view || defaultView();
-    const created: ViewConfig = { ...base, id: `view-${Date.now()}`, name: name.trim() };
-    patchConfig((config) => ({
-      views: [...config.views, created],
-      activeViewId: created.id,
-    }));
-  };
-
   const displayRows = useMemo<DisplayRow[]>(() => {
     if (!active) return [];
     let rows = active.rows.map((values, sourceIndex) => ({ sourceIndex, values }));
@@ -289,7 +278,10 @@ export default function App() {
         );
       }
     }
-    return rows;
+    // 倒序展示：最新录入的记录（Excel 中行号最大）始终排在最上方。
+    // 这里只反转显示顺序，每行的 sourceIndex 保持原始值，
+    // 因此编辑写回仍按 Excel 真实行定位，不影响数据一致性。
+    return [...rows].reverse();
   }, [active, view]);
 
   const handleAddRule = () => {
@@ -308,6 +300,7 @@ export default function App() {
       conditionalFormats: [...item.conditionalFormats, rule],
     }));
     setNewRule({ ...newRule, value: '' });
+    setRuleDialogOpen(false);
   };
 
   return (
@@ -333,33 +326,7 @@ export default function App() {
             <>
               <div className="toolbar">
               <div className="toolbar-row">
-                <label className="field">
-                  <span>工作表</span>
-                  <select
-                    className="select"
-                    value={active.activeSheet}
-                    onChange={(event) => void handleSheetChange(event.target.value)}
-                  >
-                    {active.sheets.map((sheet) => (
-                      <option key={sheet} value={sheet}>{sheet}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>视图</span>
-                  <select
-                    className="select"
-                    value={view?.id || ''}
-                    onChange={(event) =>
-                      patchConfig((config) => ({ ...config, activeViewId: event.target.value }))
-                    }
-                  >
-                    {active.config.views.map((item) => (
-                      <option key={item.id} value={item.id}>{item.name}</option>
-                    ))}
-                  </select>
-                </label>
-                <button className="button" onClick={handleCreateView}>新建视图</button>
+                <button className="button" onClick={() => setRuleDialogOpen(true)}>添加规则</button>
                 <div className="toolbar-spacer" />
                 <button className="button" onClick={() => void refreshById(active.id)}>刷新</button>
                 <button className="primary" onClick={() => void handleSave()}>保存 Excel</button>
@@ -388,45 +355,10 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="toolbar-row toolbar-secondary">
-                <span className="toolbar-label">条件格式</span>
-                <select
-                  className="select"
-                  value={newRule.column || active.columns[0] || ''}
-                  onChange={(event) => setNewRule({ ...newRule, column: event.target.value })}
-                >
-                  {active.columns.map((column) => (
-                    <option key={column} value={column}>{column}</option>
-                  ))}
-                </select>
-                <select
-                  className="select narrow"
-                  value={newRule.op}
-                  onChange={(event) =>
-                    setNewRule({ ...newRule, op: event.target.value as ConditionalRule['op'] })
-                  }
-                >
-                  <option value="eq">等于</option>
-                  <option value="neq">不等于</option>
-                  <option value="contains">包含</option>
-                  <option value="gt">大于</option>
-                  <option value="lt">小于</option>
-                </select>
-                <input
-                  className="input"
-                  placeholder="值"
-                  value={newRule.value}
-                  onChange={(event) => setNewRule({ ...newRule, value: event.target.value })}
-                />
-                <input
-                  className="color-input"
-                  type="color"
-                  value={newRule.color}
-                  onChange={(event) => setNewRule({ ...newRule, color: event.target.value })}
-                  title="行背景色"
-                />
-                <button className="button" onClick={handleAddRule}>添加规则</button>
-                <div className="rule-list">
+              {(view?.conditionalFormats || []).length > 0 && (
+                <div className="toolbar-row toolbar-secondary">
+                  <span className="toolbar-label">条件格式</span>
+                  <div className="rule-list">
                   {(view?.conditionalFormats || []).map((rule) => (
                     <span key={rule.id} className="rule-chip">
                       <i style={{ backgroundColor: rule.color }} />
@@ -444,12 +376,78 @@ export default function App() {
                       </button>
                     </span>
                   ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {ruleDialogOpen && (
+              <div className="modal-mask" onClick={() => setRuleDialogOpen(false)}>
+                <div className="modal" onClick={(event) => event.stopPropagation()}>
+                  <div className="modal-title">添加条件格式规则</div>
+                  <div className="modal-body">
+                    <label className="modal-field">
+                      <span>列</span>
+                      <select
+                        className="select"
+                        value={newRule.column || active.columns[0] || ''}
+                        onChange={(event) => setNewRule({ ...newRule, column: event.target.value })}
+                      >
+                        {active.columns.map((column) => (
+                          <option key={column} value={column}>{column}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="modal-field">
+                      <span>条件</span>
+                      <select
+                        className="select"
+                        value={newRule.op}
+                        onChange={(event) =>
+                          setNewRule({ ...newRule, op: event.target.value as ConditionalRule['op'] })
+                        }
+                      >
+                        <option value="eq">等于</option>
+                        <option value="neq">不等于</option>
+                        <option value="contains">包含</option>
+                        <option value="gt">大于</option>
+                        <option value="lt">小于</option>
+                      </select>
+                    </label>
+                    <label className="modal-field">
+                      <span>值</span>
+                      <input
+                        className="input"
+                        placeholder="要匹配的值"
+                        value={newRule.value}
+                        autoFocus
+                        onChange={(event) => setNewRule({ ...newRule, value: event.target.value })}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') handleAddRule();
+                        }}
+                      />
+                    </label>
+                    <label className="modal-field">
+                      <span>行背景色</span>
+                      <input
+                        className="color-input"
+                        type="color"
+                        value={newRule.color}
+                        onChange={(event) => setNewRule({ ...newRule, color: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="modal-footer">
+                    <button className="button" onClick={() => setRuleDialogOpen(false)}>取消</button>
+                    <button className="primary" onClick={handleAddRule}>添加</button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             <div className="grid-wrap">
               <GridPanel
+                key={`${active.id}::${active.activeSheet}`}
                 columns={active.columns}
                 rows={active.rows}
                 displayRows={displayRows}
@@ -460,6 +458,16 @@ export default function App() {
                   selectedCategories: view?.selectedCategories || null,
                   sortByGroup: view?.sortByGroup || false,
                 }}
+                columnWidths={active.config.columnWidths?.[active.activeSheet] || {}}
+                onColumnWidthsChange={(widths) =>
+                  patchConfig((config) => ({
+                    ...config,
+                    columnWidths: {
+                      ...(config.columnWidths || {}),
+                      [active.activeSheet]: widths,
+                    },
+                  }))
+                }
                 onGroupingChange={(next) =>
                   patchActiveView((item) => ({ ...item, ...next }))
                 }
@@ -468,6 +476,18 @@ export default function App() {
             </div>
 
             <div className="statusbar">
+              {active.sheets.length > 1 && (
+                <select
+                  className="select statusbar-sheet"
+                  value={active.activeSheet}
+                  onChange={(event) => void handleSheetChange(event.target.value)}
+                  title="切换工作表"
+                >
+                  {active.sheets.map((sheet) => (
+                    <option key={sheet} value={sheet}>{sheet}</option>
+                  ))}
+                </select>
+              )}
               <span>{status}</span>
               <span className="status-sep">·</span>
               <span>{active.rows.length} 行 / {active.columns.length} 列</span>

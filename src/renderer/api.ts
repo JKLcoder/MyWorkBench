@@ -16,6 +16,7 @@ type WorkbenchAPI = {
   windowMinimize: () => Promise<boolean>;
   windowToggleMaximize: () => Promise<boolean>;
   windowClose: () => Promise<boolean>;
+  openExternal: (url: string) => Promise<{ opened: boolean; reason?: string }>;
   onWorkbookChanged: (
     callback: (payload: { id: string; sheet: string; address: string; external?: boolean }) => void,
   ) => () => void;

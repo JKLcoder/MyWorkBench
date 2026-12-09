@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('workbench', {
   windowMinimize: () => ipcRenderer.invoke('window:minimize'),
   windowToggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
   windowClose: () => ipcRenderer.invoke('window:close'),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   onWorkbookChanged: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('workbook:changed', listener);
