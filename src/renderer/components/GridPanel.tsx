@@ -5,9 +5,13 @@ import type {
   CellEditingStartedEvent,
   CellValueChangedEvent,
   ColDef,
+  ColSpanParams,
   ColumnResizedEvent,
+  EditableCallbackParams,
   ICellEditorParams,
+  ICellRendererParams,
   IHeaderParams,
+  RowHeightParams,
 } from 'ag-grid-community';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-quartz.css';
@@ -71,6 +75,30 @@ function ColumnHeader(params: ColumnHeaderProps) {
 function categoryLabel(value: CellValue): string {
   if (value === null || value === undefined || value === '') return '（空）';
   return String(value);
+}
+
+// 分组标题行：参考飞书多维表格，每个分类一块，标题上带折叠箭头和记录条数。
+// 这一行本身不是 Excel 数据行（__excelRow 为 null），不能被编辑，也不参与条件格式。
+function GroupHeaderCell(params: ICellRendererParams & { onToggle?: (label: string) => void }) {
+  const label = String(params.data?.__groupLabel ?? '');
+  if (!params.data?.__isGroupHeader) return null;
+  const collapsed = Boolean(params.data?.__collapsed);
+  const count = Number(params.data?.__groupCount ?? 0);
+  return (
+    <div
+      className="group-header"
+      title={collapsed ? '展开这一组' : '收起这一组'}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        params.onToggle?.(label);
+      }}
+    >
+      <span className="group-caret">{collapsed ? '▸' : '▾'}</span>
+      <span className="group-label">{label}</span>
+      <span className="group-count">{count} 条记录</span>
+    </div>
+  );
 }
 
 // AG Grid 在 wrapText + autoHeight 模式下渲染单元格文本里的 \n 时会多算出行高，
@@ -145,6 +173,8 @@ export default function GridPanel({
   onCellChanged,
 }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // 被收起的分组（按分组标签记录）。切换分组列时清空，避免把上一列的标签带过来。
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -192,6 +222,10 @@ export default function GridPanel({
   useEffect(() => {
     closeMenu();
   }, [columns, closeMenu]);
+
+  useEffect(() => {
+    setCollapsedGroups([]);
+  }, [grouping.groupBy]);
 
   const optionNames = useMemo(
     () => new Set(optionColumns.map((item) => item.column)),
@@ -255,6 +289,17 @@ export default function GridPanel({
     [onGroupingChange, grouping.sortByGroup],
   );
 
+  // 分组渲染：groupBy 指向一个真实存在的列时，把数据按该列拆成若干块，
+  // 每块前面插入一行分组标题（列名 + 记录数 + 折叠箭头），效果对齐飞书多维表格。
+  const groupColumnIndex = grouping.groupBy ? columns.indexOf(grouping.groupBy) : -1;
+  const groupingActive = Boolean(grouping.groupBy) && groupColumnIndex >= 0;
+
+  const toggleGroup = useCallback((label: string) => {
+    setCollapsedGroups((prev) =>
+      prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label],
+    );
+  }, []);
+
   // 只有包含网址的列才启用链接渲染器，其余列继续走 AG Grid 默认渲染，
   // 避免为每一格都实例化 React 组件带来的开销。
   const linkColumnIndexes = useMemo(() => {
@@ -293,8 +338,9 @@ export default function GridPanel({
             isActive: grouping.groupBy === name,
             onOpenMenu: openMenu,
           },
-          editable: true,
-          sortable: true,
+          editable: (params: EditableCallbackParams) => !params.data?.__isGroupHeader,
+          // 分组模式下禁用 AG Grid 自带排序：它会把同一类的行重新打散，分组块就不再完整。
+          sortable: !groupingActive,
           filter: true,
           resizable: true,
           wrapText: true,
@@ -316,28 +362,95 @@ export default function GridPanel({
             : { rows: 10, cols: 60, maxLength: 100000 },
           minWidth: MIN_COLUMN_WIDTH,
           width: savedWidth(columnWidths, `c${index}`),
+          // 分组标题行只挂在第 1 个数据列上：横跨所有数据列撑满整行，
+          // 同时按行切换渲染器（数据行仍可能回落到链接渲染器）。
+          ...(index === 0
+            ? {
+                colSpan: (params: ColSpanParams) =>
+                  params.data?.__isGroupHeader ? columns.length : 1,
+                cellRendererSelector: (params: ICellRendererParams) =>
+                  params.data?.__isGroupHeader
+                    ? { component: GroupHeaderCell, params: { onToggle: toggleGroup } }
+                    : undefined,
+              }
+            : {}),
           ...(linkColumnIndexes.has(index) ? { cellRenderer: UrlCellRenderer } : {}),
         };
       }),
     ],
-    [columns, optionNames, optionValues, grouping.groupBy, openMenu, columnWidths, linkColumnIndexes],
+    [columns, optionNames, optionValues, grouping.groupBy, groupingActive, toggleGroup, openMenu, columnWidths, linkColumnIndexes],
   );
 
-  const rowData = useMemo(
-    () =>
-      displayRows.map((row) => {
-        const item: Record<string, CellValue> = { __excelRow: row.sourceIndex + 2 };
-        columns.forEach((_column, index) => {
-          item[`c${index}`] = cleanForDisplay(row.values[index] ?? '');
+  const rowData = useMemo(() => {
+    const toGridRow = (row: DisplayRow): Record<string, CellValue> => {
+      const item: Record<string, CellValue> = {
+        __id: `r${row.sourceIndex}`,
+        __excelRow: row.sourceIndex + 2,
+      };
+      columns.forEach((_column, index) => {
+        item[`c${index}`] = cleanForDisplay(row.values[index] ?? '');
+      });
+      return item;
+    };
+
+    if (!groupingActive) return displayRows.map(toGridRow);
+
+    // 用 Map 聚合（保持首次出现顺序），因此不依赖 displayRows 是否连续，
+    // 也不会重复生成同名分组导致 getRowId 冲突。
+    const buckets = new Map<string, DisplayRow[]>();
+    for (const row of displayRows) {
+      const label = categoryLabel(row.values[groupColumnIndex]);
+      const list = buckets.get(label);
+      if (list) list.push(row);
+      else buckets.set(label, [row]);
+    }
+    // 勾选「按分类排序」时：优先按该列数据验证（下拉）的选项顺序，这样分组顺序
+    // 与业务流转顺序一致（待定 → 选中 → 已完成）；没有验证列表时才退回按名称排序。
+    // 不勾选则按数据里首次出现的顺序。
+    const labels = Array.from(buckets.keys());
+    if (grouping.sortByGroup) {
+      const optionOrder = optionValues.get(grouping.groupBy || '');
+      if (optionOrder && optionOrder.length) {
+        const rank = new Map(optionOrder.map((value, order) => [value, order]));
+        labels.sort((a, b) => {
+          const ra = rank.has(a) ? (rank.get(a) as number) : Number.MAX_SAFE_INTEGER;
+          const rb = rank.has(b) ? (rank.get(b) as number) : Number.MAX_SAFE_INTEGER;
+          return ra - rb || a.localeCompare(b, 'zh-CN', { numeric: true });
         });
-        return item;
-      }),
-    [displayRows, columns],
-  );
+      } else {
+        labels.sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
+      }
+    }
+
+    const result: Array<Record<string, CellValue>> = [];
+    for (const label of labels) {
+      const groupRows = buckets.get(label) || [];
+      const collapsed = collapsedGroups.includes(label);
+      result.push({
+        __id: `g:${label}`,
+        __excelRow: null,
+        __isGroupHeader: true,
+        __groupLabel: label,
+        __groupCount: groupRows.length,
+        __collapsed: collapsed,
+      });
+      if (!collapsed) result.push(...groupRows.map(toGridRow));
+    }
+    return result;
+  }, [
+    displayRows,
+    columns,
+    groupingActive,
+    groupColumnIndex,
+    grouping.sortByGroup,
+    grouping.groupBy,
+    optionValues,
+    collapsedGroups,
+  ]);
 
   const getRowStyle = useMemo(
     () => (params: { data?: Record<string, CellValue> }) => {
-      if (!params.data) return undefined;
+      if (!params.data || params.data.__isGroupHeader) return undefined;
       for (const rule of rules) {
         const index = columns.indexOf(rule.column);
         if (index < 0) continue;
@@ -413,6 +526,11 @@ export default function GridPanel({
           rowData={rowData}
           columnDefs={columnDefs}
           defaultColDef={DEFAULT_COL_DEF}
+          getRowId={(params) => String(params.data?.__id ?? '')}
+          getRowHeight={(params: RowHeightParams) =>
+            params.data?.__isGroupHeader ? 34 : undefined
+          }
+          getRowClass={(params) => (params.data?.__isGroupHeader ? 'group-header-row' : '')}
           headerHeight={32}
           getRowStyle={getRowStyle}
           onCellValueChanged={handleCellValueChanged}

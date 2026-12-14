@@ -113,10 +113,13 @@ export default function App() {
             config.activeViewId = config.views[0].id;
           }
           const optionNames = optionResult.columns.map((item) => item.column);
+          // 只有在确实读到验证列信息时才做「该列已不存在」的清理。
+          // 读取失败（Excel 未就绪、桥启动慢、文件被独占）时 columns 为空，
+          // 若此时照旧清理，会把用户的分组配置静默抹掉且写回磁盘。
           config = {
             ...config,
             views: config.views.map((item) =>
-              item.groupBy && !optionNames.includes(item.groupBy)
+              item.groupBy && optionNames.length > 0 && !optionNames.includes(item.groupBy)
                 ? { ...item, groupBy: null, selectedCategories: null }
                 : item,
             ),
@@ -491,10 +494,10 @@ export default function App() {
               <span>{status}</span>
               <span className="status-sep">·</span>
               <span>{active.rows.length} 行 / {active.columns.length} 列</span>
-              {view?.groupBy && (
+              {view?.groupBy && active.columns.includes(view.groupBy) && (
                 <>
                   <span className="status-sep">·</span>
-                  <span>按 {view.groupBy} 分类，显示 {displayRows.length} 行</span>
+                  <span>按 {view.groupBy} 分类</span>
                 </>
               )}
               {active.loading && <span className="status-loading">读取中…</span>}

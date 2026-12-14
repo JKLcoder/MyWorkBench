@@ -439,8 +439,7 @@ button, input, select { font: inherit; }
   font-size: 11px;
 }
 
-/* 单元格内的可点击链接 */
-.cell-links {
+/* 单元格内的可点击链接 */.cell-links {
   /* 自定义渲染器脱离了 .ag-cell 的换行上下文，这里自行保证折行与行距 */
   display: block;
   white-space: normal;
@@ -458,3 +457,82 @@ button, input, select { font: inherit; }
 .cell-link:hover {
   color: #1d4ed8;
 }
+
+/* 右键菜单（工作簿列表等） */
+.context-menu {
+  position: fixed;
+  z-index: 1100;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  font-size: 12px;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+}
+
+.context-menu-item:hover { background: #f3f4f6; }
+
+.context-menu-icon {
+  width: 12px;
+  font-size: 11px;
+  color: #6b7280;
+  text-align: center;
+}
+
+/* 分组标题行：参考飞书多维表格，每个分类一块，标题上带折叠箭头和记录条数。 */
+.group-header-row { background-color: #eef1f5 !important; }
+.group-header-row.ag-row-hover { background-color: #e6eaf0 !important; }
+.group-header-row .ag-cell { border-bottom: 1px solid #dbe0e7; border-top: 1px solid #dbe0e7; }
+
+/* 提高特异性，压过 .ag-theme-quartz .ag-cell 的字号/行高继承 */
+.group-header-row .ag-cell .group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding-left: 2px;
+  font-size: 14px !important;
+  font-weight: 600;
+  color: #111827;
+  cursor: pointer;
+  user-select: none;
+}
+
+.group-header-row .ag-cell .group-caret {
+  flex: none;
+  width: 12px;
+  font-size: 12px !important;
+  color: #4b5563;
+}
+
+.group-header-row .ag-cell .group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-header-row .ag-cell .group-count {
+  flex: none;
+  margin-left: 2px;
+  font-size: 12px !important;
+  font-weight: 400;
+  color: #6b7280;
+}
+

@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api';
 import type { TabState } from '../types';
 
@@ -9,7 +11,85 @@ type Props = {
   onAdd: () => void;
 };
 
+type ContextMenuState = {
+  tabId: string;
+  path: string;
+  top: number;
+  left: number;
+};
+
+const MENU_WIDTH = 184;
+const MENU_HEIGHT = 40;
+
 export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }: Props) {
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'done' | 'fail'>('idle');
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeTimer = useRef<number | null>(null);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  const openMenu = useCallback(
+    (event: React.MouseEvent, tab: TabState) => {
+      event.preventDefault();
+      event.stopPropagation();
+      clearCloseTimer();
+      setCopyState('idle');
+      setMenu({
+        tabId: tab.id,
+        path: tab.path,
+        // 菜单贴着鼠标出现，但不超出窗口边界
+        top: Math.min(event.clientY, Math.max(8, window.innerHeight - MENU_HEIGHT - 8)),
+        left: Math.min(event.clientX, Math.max(8, window.innerWidth - MENU_WIDTH - 8)),
+      });
+    },
+    [clearCloseTimer],
+  );
+
+  const closeMenu = useCallback(() => {
+    clearCloseTimer();
+    setMenu(null);
+    setCopyState('idle');
+  }, [clearCloseTimer]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      closeMenu();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMenu();
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', closeMenu);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', closeMenu);
+    };
+  }, [menu, closeMenu]);
+
+  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+
+  const handleCopyPath = async () => {
+    if (!menu) return;
+    const result = await api.copyText(menu.path);
+    setCopyState(result.ok ? 'done' : 'fail');
+    // 先把结果反馈在菜单项上，再自动收起
+    clearCloseTimer();
+    closeTimer.current = window.setTimeout(() => {
+      setMenu(null);
+      setCopyState('idle');
+    }, 600);
+  };
+
   return (
     <aside className="workbook-nav">
       <div
@@ -38,6 +118,7 @@ export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }
               className={`nav-item${tab.id === activeId ? ' active' : ''}`}
               title={`${tab.name}\n${tab.path}`}
               onClick={() => onSelect(tab.id)}
+              onContextMenu={(event) => openMenu(event, tab)}
               role="button"
               tabIndex={0}
               onKeyDown={(event) => {
@@ -57,6 +138,7 @@ export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }
                   event.stopPropagation();
                   onClose(tab.id);
                 }}
+                onContextMenu={(event) => event.stopPropagation()}
               >
                 ×
               </button>
@@ -66,6 +148,31 @@ export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }
       </nav>
 
       <div className="nav-foot">MyWorkBench</div>
+
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="context-menu"
+            style={{ top: menu.top, left: menu.left }}
+            role="menu"
+          >
+            <button
+              type="button"
+              className="context-menu-item"
+              role="menuitem"
+              onClick={() => void handleCopyPath()}
+            >
+              <span className="context-menu-icon">{copyState === 'done' ? '✓' : '⧉'}</span>
+              {copyState === 'done'
+                ? '已复制路径'
+                : copyState === 'fail'
+                  ? '复制失败'
+                  : '复制文件路径'}
+            </button>
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

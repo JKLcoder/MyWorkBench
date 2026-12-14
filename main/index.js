@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, clipboard } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -211,6 +211,13 @@ function registerIpc() {
       log('openExternal failed', error);
       return { opened: false, reason: String(error && error.message ? error.message : error) };
     }
+  });
+  // 写入系统剪贴板。渲染进程是 file:// 环境，navigator.clipboard 不一定可用，
+  // 统一由主进程写入更可靠。
+  ipcMain.handle('clipboard:writeText', (_event, text) => {
+    if (typeof text !== 'string') return { ok: false, reason: 'invalid-text' };
+    clipboard.writeText(text);
+    return { ok: true };
   });
 }
 
