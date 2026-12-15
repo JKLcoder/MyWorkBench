@@ -5,6 +5,7 @@ import GridPanel, { type DisplayRow } from './components/GridPanel';
 import type {
   CellValue,
   ConditionalRule,
+  RestoreState,
   TabState,
   ViewConfig,
   WorkbenchConfig,
@@ -18,6 +19,7 @@ const defaultView = (): ViewConfig => ({
   groupBy: null,
   selectedCategories: null,
   sortByGroup: false,
+  groupView: false,
   conditionalFormats: [],
 });
 
@@ -30,6 +32,15 @@ export default function App() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [status, setStatus] = useState('就绪');
+  // 启动恢复进度。phase=loading 时左侧导航与主区都显示明确的加载态，
+  // 让用户能区分「正在恢复 Excel」和「确实没有绑定任何 Excel」。
+  const [restore, setRestore] = useState<RestoreState>({
+    phase: 'idle',
+    total: 0,
+    done: 0,
+    current: '',
+    failed: [],
+  });
   const [newRule, setNewRule] = useState({
     column: '',
     op: 'eq' as ConditionalRule['op'],
@@ -93,10 +104,21 @@ export default function App() {
   }, [refreshById]);
 
   const addFiles = useCallback(
-    async (paths: string[]) => {
-      for (const filePath of paths) {
+    async (
+      paths: string[],
+      options?: {
+        selectFirst?: boolean;
+        onProgress?: (current: string, done: number, total: number) => void;
+      },
+    ) => {
+      const total = paths.length;
+      let selected = false;
+      for (let i = 0; i < paths.length; i += 1) {
+        const filePath = paths[i];
+        const shortName = filePath.split(/[\\/]/).pop() || filePath;
+        options?.onProgress?.(shortName, i, total);
         try {
-          setStatus(`正在打开 ${filePath}`);
+          setStatus(`正在打开 ${shortName}`);
           const info = await api.openWorkbook(filePath, false);
           const [data, optionResult, loadedConfig] = await Promise.all([
             api.readWorkbook(info.id, info.activeSheet),
@@ -120,7 +142,7 @@ export default function App() {
             ...config,
             views: config.views.map((item) =>
               item.groupBy && optionNames.length > 0 && !optionNames.includes(item.groupBy)
-                ? { ...item, groupBy: null, selectedCategories: null }
+                ? { ...item, groupBy: null, selectedCategories: null, groupView: false }
                 : item,
             ),
           };
@@ -128,10 +150,16 @@ export default function App() {
             ...prev.filter((item) => item.id !== info.id),
             { ...info, ...data, config, optionColumns: optionResult.columns, loading: false },
           ]);
-          setActiveId(info.id);
+          // 恢复会话时统一选中第一个工作簿；手动添加仍选中刚打开的这个。
+          if (!options?.selectFirst || !selected) {
+            setActiveId(info.id);
+            selected = true;
+          }
           setStatus(`已打开 ${info.name}`);
+          options?.onProgress?.(shortName, i + 1, total);
         } catch (error) {
           setStatus(`打开失败：${error instanceof Error ? error.message : String(error)}`);
+          options?.onProgress?.(shortName, i + 1, total);
         }
       }
     },
@@ -145,8 +173,11 @@ export default function App() {
   }, [tabs]);
 
   // Restore the previous session on first mount.
+  // 从组件挂载的第一帧就进入 loading 态，直到恢复结束才回到 idle，
+  // 这样「正在恢复」和「没有绑定 Excel」在任何时刻都有明确区分。
   useEffect(() => {
     let cancelled = false;
+    setRestore({ phase: 'loading', total: 0, done: 0, current: '正在读取上次打开的会话…', failed: [] });
     void (async () => {
       let files: string[] = [];
       let missing = 0;
@@ -160,8 +191,23 @@ export default function App() {
       if (cancelled) return;
       if (files.length) {
         setStatus(`正在恢复 ${files.length} 个工作簿…`);
-        await addFiles(files);
+        setRestore((prev) => ({ ...prev, total: files.length, current: files[0].split(/[\\/]/).pop() || files[0] }));
+        await addFiles(files, {
+          selectFirst: true,
+          onProgress: (current, done, total) => {
+            if (cancelled) return;
+            setRestore((prev) => ({
+              ...prev,
+              phase: 'loading',
+              total,
+              done,
+              current: done >= total ? '' : current,
+            }));
+          },
+        });
       }
+      if (cancelled) return;
+      setRestore((prev) => ({ ...prev, phase: 'done', done: prev.total, current: '' }));
       sessionReady.current = true;
       void api.saveSession(files);
       if (files.length || missing) {
@@ -271,7 +317,9 @@ export default function App() {
           return selected.includes(label);
         });
       }
-      if (view.sortByGroup) {
+      // 分组视图必须按分组列排序，才能让同一组的数据连续聚在一起，
+      // 否则 GridPanel 无法确定在哪里插入分组标题行。
+      if (view.sortByGroup || view.groupView) {
         rows = [...rows].sort((a, b) =>
           String(a.values[groupIndex] ?? '').localeCompare(
             String(b.values[groupIndex] ?? ''),
@@ -281,9 +329,10 @@ export default function App() {
         );
       }
     }
-    // 倒序展示：最新录入的记录（Excel 中行号最大）始终排在最上方。
-    // 这里只反转显示顺序，每行的 sourceIndex 保持原始值，
-    // 因此编辑写回仍按 Excel 真实行定位，不影响数据一致性。
+    // 分组视图保持升序（飞书式：按分组值从 A 到 Z 排列，每组内部保持原有顺序）；
+    // 普通视图才倒序展示，让最新录入的记录（行号最大）排在最上方。
+    // 这里只调整显示顺序，sourceIndex 保持原值，写回仍按 Excel 真实行定位。
+    if (view?.groupView && groupIndex >= 0) return rows;
     return [...rows].reverse();
   }, [active, view]);
 
@@ -312,6 +361,7 @@ export default function App() {
         <WorkbookNav
           tabs={tabs}
           activeId={activeId}
+          restore={restore}
           onSelect={setActiveId}
           onClose={handleCloseTab}
           onAdd={handleAddTab}
@@ -319,12 +369,32 @@ export default function App() {
 
         <main className="main">
           {!active ? (
-            <div className="welcome">
-              <div className="welcome-title">把多个 Excel 放在一起看</div>
-              <p>在左侧绑定一个工作簿，点击导航按钮即可切换上下文。</p>
-              <button className="primary" onClick={handleAddTab}>绑定 Excel 文件</button>
-              <p className="welcome-note">编辑会直接写回 Excel；在 Excel 里改动，这里会自动刷新。</p>
-            </div>
+            restore.phase === 'loading' ? (
+              <div className="restore-screen">
+                <div className="restore-card">
+                  <div className="restore-spinner" />
+                  <div className="restore-title">正在恢复上次打开的工作簿…</div>
+                  <div className="restore-current">{restore.current || '正在连接 Excel…'}</div>
+                  <div className={"restore-progress" + (restore.total === 0 ? ' indeterminate' : '')}>
+                    <div
+                      className="restore-progress-fill"
+                      style={restore.total > 0 ? { width: `${(restore.done / restore.total) * 100}%` } : undefined}
+                    />
+                  </div>
+                  <div className="restore-count">
+                    {restore.total > 0 ? `${restore.done} / ${restore.total} 个已就绪` : '正在读取会话记录…'}
+                  </div>
+                  <div className="restore-note">首次打开需启动 Excel 桥接并读取整张表，通常需要几秒钟。</div>
+                </div>
+              </div>
+            ) : (
+              <div className="welcome">
+                <div className="welcome-title">把多个 Excel 放在一起看</div>
+                <p>在左侧绑定一个工作簿，点击导航按钮即可切换上下文。</p>
+                <button className="primary" onClick={handleAddTab}>绑定 Excel 文件</button>
+                <p className="welcome-note">编辑会直接写回 Excel；在 Excel 里改动，这里会自动刷新。</p>
+              </div>
+            )
           ) : (
             <>
               <div className="toolbar">
@@ -460,6 +530,7 @@ export default function App() {
                   groupBy: view?.groupBy || null,
                   selectedCategories: view?.selectedCategories || null,
                   sortByGroup: view?.sortByGroup || false,
+                  groupView: view?.groupView || false,
                 }}
                 columnWidths={active.config.columnWidths?.[active.activeSheet] || {}}
                 onColumnWidthsChange={(widths) =>

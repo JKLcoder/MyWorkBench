@@ -47,7 +47,11 @@ def normalize(value):
     if isinstance(value, bool):
         return 'TRUE' if value else 'FALSE'
     if isinstance(value, (datetime.datetime, datetime.date)):
-        return value.isoformat(sep=' ')
+        if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
+            value = datetime.datetime(value.year, value.month, value.day)
+        if value.hour == 0 and value.minute == 0 and value.second == 0:
+            return value.strftime('%Y-%m-%d')
+        return value.strftime('%Y-%m-%d %H:%M:%S')
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
@@ -74,11 +78,94 @@ def file_is_locked(path):
         return True
 
 
+def state_log_path(path):
+    """Sidecar JSONL next to the workbook, e.g. 股票分析结论.state-log.jsonl."""
+    return os.path.splitext(path)[0] + '.state-log.jsonl'
+
+
+def read_ae_snapshot(workbook):
+    """Read columns A-E of every sheet into {sheet: {row: [5 values]}}.
+
+    Used only to detect changes to user-owned cells (name/code/status/cost/qty).
+    Read from the workbook's in-memory view; callers take a fresh snapshot after
+    every reload/write so the stored copy always mirrors what we last saw on disk.
+    """
+    snapshot = {}
+    for i in range(1, workbook.Worksheets.Count + 1):
+        sheet = workbook.Worksheets(i)
+        name = sheet.Name
+        used = sheet.UsedRange
+        if used is None or used.Rows.Count <= 0:
+            snapshot[name] = {}
+            continue
+        max_row = min(used.Row + used.Rows.Count - 1, MAX_ROWS + 1)
+        cell_range = sheet.Range(sheet.Cells(1, 1), sheet.Cells(max_row, 5))
+        raw = cell_range.Value
+        if raw is None:
+            rows = []
+        elif isinstance(raw, tuple) and raw and isinstance(raw[0], tuple):
+            rows = [list(row) for row in raw]
+        else:
+            rows = [[raw]]
+        snapshot[name] = {
+            idx + 1: [normalize(v) for v in rows[idx]]
+            for idx in range(len(rows))
+            if idx + 1 >= 1
+        }
+    return snapshot
+
+
+def diff_ae(old, new):
+    """Return a flat list of changed A-E cells between two snapshots."""
+    changes = []
+    for sheet, rows in new.items():
+        old_rows = old.get(sheet, {})
+        for row, values in rows.items():
+            old_values = old_rows.get(row, [])
+            for col, value in enumerate(values):
+                before = old_values[col] if col < len(old_values) else None
+                if before != value:
+                    changes.append({
+                        'sheet': sheet,
+                        'row': row,
+                        'col': column_letter(col + 1),
+                        'old': before,
+                        'new': value,
+                    })
+    return changes
+
+
 class Bridge:
     def __init__(self):
         self.books = {}
         self.app = None
         self.suppress_until = {}
+        self.ae_snapshots = {}  # book_id -> A-E snapshot (for change auditing)
+
+    def append_state_log(self, entry, changes, source):
+        """Append A-E changes to the sidecar JSONL (append-only, utf-8)."""
+        if not changes:
+            return
+        record = {
+            'ts': datetime.datetime.now().isoformat(timespec='seconds'),
+            'file': os.path.basename(entry['path']),
+            'source': source,
+            'changes': changes,
+        }
+        try:
+            with open(state_log_path(entry['path']), 'a', encoding='utf-8') as handle:
+                handle.write(json.dumps(record, ensure_ascii=False, default=str) + '\n')
+        except Exception as exc:
+            self.emit('bridgeError', {'message': f'状态日志写入失败: {exc}'})
+
+    def audit_ae(self, book_id, entry, workbook, source):
+        """Compare current A-E with stored snapshot, log diffs, refresh snapshot."""
+        current = read_ae_snapshot(workbook)
+        previous = self.ae_snapshots.get(book_id, {})
+        changes = diff_ae(previous, current)
+        self.append_state_log(entry, changes, source)
+        self.ae_snapshots[book_id] = current
+        return changes
 
     def send(self, payload):
         # ASCII-only JSON keeps the stdio channel stable regardless of the
@@ -117,6 +204,8 @@ class Bridge:
         }
         self.books[book_id] = entry
         self.suppress_until[book_id] = time.time() + SUPPRESS_SECONDS
+        # Baseline A-E snapshot: opening is not a change, so seed without auditing.
+        self.ae_snapshots[book_id] = read_ae_snapshot(workbook)
         return self.describe(book_id, entry)
 
     def describe(self, book_id, entry):
@@ -156,32 +245,67 @@ class Bridge:
             entry['active_sheet'] = workbook.ActiveSheet.Name
         return workbook
 
-    def acquire_write(self, entry):
-        """Temporarily obtain write access, refreshing stale views first."""
-        # Excel's ChangeFileAccess can hang indefinitely when another process
-        # holds the file. Probe with an exclusive open first and fail fast.
-        if file_is_locked(entry['path']):
-            raise RuntimeError('文件正被其他程序占用，暂时无法写入')
-        if disk_signature(entry['path']) != entry['signature']:
-            self.reload(entry)
-        workbook = entry['workbook']
-        if not workbook.ReadOnly:
-            return workbook
+    def reopen_readonly(self, entry, previous_sheet=None):
+        """Close the current view and (re)open a fresh read-only view."""
         try:
-            workbook.ChangeFileAccess(XL_READ_WRITE)
-        except Exception as exc:
-            raise RuntimeError('文件正被其他程序占用，暂时无法写入') from exc
+            entry['workbook'].Close(SaveChanges=False)
+        except Exception:
+            pass
+        app = self.ensure_app(False)
+        workbook = app.Workbooks.Open(entry['path'], UpdateLinks=0, ReadOnly=True)
+        entry['workbook'] = workbook
+        entry['signature'] = disk_signature(entry['path'])
+        sheet = previous_sheet or entry.get('active_sheet')
+        if sheet:
+            try:
+                workbook.Worksheets(sheet).Activate()
+                entry['active_sheet'] = sheet
+            except Exception:
+                entry['active_sheet'] = workbook.ActiveSheet.Name
+        else:
+            entry['active_sheet'] = workbook.ActiveSheet.Name
         return workbook
 
-    def release_write(self, entry):
-        """Release write access as soon as possible to avoid holding a lock."""
-        workbook = entry['workbook']
+    def write_transaction(self, entry, edit):
+        """Temporarily acquire write access, run `edit`, save, then release.
+
+        We deliberately do NOT use Workbook.ChangeFileAccess to toggle read-write
+        / read-only on the long-lived workbook: repeated toggling invalidates the
+        COM object (RPC_E_DISCONNECTED, -2147417848) and the next write fails with
+        "object disconnected from its clients". Instead each write closes the
+        read-only view, opens a BRAND-NEW writable workbook, edits + saves, closes
+        it, and reopens a fresh read-only view. The file is never held longer than
+        the edit itself, so external processes (AI tools, Excel) stay unblocked.
+        """
+        path = entry['path']
+        if file_is_locked(path):
+            raise RuntimeError('文件正被其他程序占用，暂时无法写入')
+        previous_sheet = entry.get('active_sheet')
         try:
-            if not workbook.ReadOnly:
-                workbook.ChangeFileAccess(XL_READ_ONLY)
+            entry['workbook'].Close(SaveChanges=False)
+        except Exception:
+            pass
+        app = self.ensure_app(False)
+        try:
+            writable = app.Workbooks.Open(path, UpdateLinks=0, ReadOnly=False)
         except Exception as exc:
-            self.emit('bridgeError', {'message': f'释放写入权限失败: {exc}'})
-        entry['signature'] = disk_signature(entry['path'])
+            # Most likely another process grabbed the file; restore a read-only
+            # view so the app stays usable, then fail fast with a clear message.
+            self.reopen_readonly(entry, previous_sheet)
+            raise RuntimeError('文件正被其他程序占用，暂时无法写入') from exc
+        try:
+            result = edit(writable, entry)
+            writable.Save()
+        finally:
+            try:
+                writable.Close(SaveChanges=False)
+            except Exception:
+                pass
+            self.reopen_readonly(entry, previous_sheet)
+        # Audit A-E right after our own write (source=workbench). If an external
+        # writer changed A-E during the window, it shows up here too.
+        self.audit_ae(path, entry, entry['workbook'], 'workbench')
+        return result
 
     def read(self, params):
         entry = self.get_book(params['id'])
@@ -196,9 +320,12 @@ class Bridge:
         max_col = min(used.Column + used.Columns.Count - 1, MAX_COLS)
         max_col = max(max_col, 1)
 
-        raw = worksheet.Range(
-            worksheet.Cells(1, 1), worksheet.Cells(max_row, max_col)
-        ).Value2
+        cell_range = worksheet.Range(worksheet.Cells(1, 1), worksheet.Cells(max_row, max_col))
+        # Value (not Value2) converts date-formatted cells to datetime objects,
+        # while text dates stay strings. Value2 would expose the raw serial
+        # number (46366) and break the display in the renderer.
+        raw = cell_range.Value
+
         if raw is None:
             grid = []
         elif isinstance(raw, tuple) and raw and isinstance(raw[0], tuple):
@@ -213,7 +340,7 @@ class Bridge:
 
         rows = []
         for row_index in range(1, len(grid)):
-            row = [normalize(v) for v in grid[row_index]]
+            row = [normalize(value) for value in grid[row_index]]
             if any(str(v).strip() for v in row):
                 rows.append(row[:max_col])
 
@@ -288,32 +415,33 @@ class Bridge:
     def set_cell(self, params):
         book_id = params['id']
         entry = self.get_book(book_id)
-        workbook = self.acquire_write(entry)
-        try:
-            sheet_name = params.get('sheet') or entry.get('active_sheet') or workbook.ActiveSheet.Name
+        sheet_name = params.get('sheet') or entry.get('active_sheet')
+        row = int(params['row'])
+        col = int(params['col'])
+        value = params.get('value')
+
+        def edit(workbook, current):
             worksheet = workbook.Worksheets(sheet_name)
-            row = int(params['row'])
-            col = int(params['col'])
-            value = params.get('value')
             worksheet.Cells(row, col).Value = None if value == '' else value
-            workbook.Save()
-            entry['active_sheet'] = sheet_name
-            self.suppress_until[book_id] = time.time() + SUPPRESS_SECONDS
+            current['active_sheet'] = sheet_name
             return {'sheet': sheet_name, 'row': row, 'col': col}
-        finally:
-            self.release_write(entry)
+
+        result = self.write_transaction(entry, edit)
+        self.suppress_until[book_id] = time.time() + SUPPRESS_SECONDS
+        return result
 
     def save(self, params):
-        entry = self.get_book(params['id'])
-        if entry['workbook'].Saved and disk_signature(entry['path']) == entry['signature']:
-            return {'saved': False, 'note': 'no pending changes'}
-        workbook = self.acquire_write(entry)
-        try:
-            workbook.Save()
-            self.suppress_until[params['id']] = time.time() + SUPPRESS_SECONDS
-            return {'saved': True}
-        finally:
-            self.release_write(entry)
+        book_id = params['id']
+        entry = self.get_book(book_id)
+        # Cell edits are written back immediately, so there is normally nothing
+        # pending. Only reload when the file changed on disk externally.
+        if disk_signature(entry['path']) != entry['signature']:
+            self.reload(entry)
+            # An external writer (e.g. the analysis task) changed the file;
+            # audit A-E here so clicking "Save Excel" captures who changed status.
+            self.audit_ae(book_id, entry, entry['workbook'], 'external')
+        self.suppress_until[book_id] = time.time() + SUPPRESS_SECONDS
+        return {'saved': True}
 
     def set_visible(self, params):
         app = self.ensure_app(bool(params.get('visible', False)))
@@ -351,6 +479,10 @@ class Bridge:
                 continue
             try:
                 self.reload(entry)
+                # Audit A-E against the last snapshot BEFORE emitting the change.
+                # This records every external writer (sheet-agent file rewrite,
+                # legacy script, manual Excel) with old/new values and a timestamp.
+                self.audit_ae(book_id, entry, entry['workbook'], 'external')
                 self.emit('sheetChanged', {
                     'id': book_id,
                     'sheet': entry['active_sheet'],

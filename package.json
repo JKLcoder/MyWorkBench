@@ -11,15 +11,16 @@
     "build": "tsc --noEmit && vite build",
     "start": "cross-env NODE_ENV=production node main/launch.js",
     "bridge:install": "python -m pip install pywin32",
-    "bridge:freeze": "python -m PyInstaller --onefile --name com_bridge --distpath bridge-bin --workpath .pyinstaller --specpath .pyinstaller --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32com.client --hidden-import win32com.client.gencache bridge/com_bridge.py",
+    "bridge:freeze": "python -m PyInstaller --onefile --name com_bridge --distpath bridge-bin --workpath .pyinstaller --specpath .pyinstaller --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone --hidden-import win32com.client --hidden-import win32com.client.gencache bridge/com_bridge.py",
     "package": "npm run build && npm run bridge:freeze && electron-builder --win --x64"
   },
   "build": {
     "appId": "com.myworkbench.app",
     "productName": "MyWorkBench",
     "copyright": "Copyright © 2026",
+    "electronDist": "node_modules/electron/dist",
     "directories": {
-      "output": "release-r5"
+      "output": "release-r15"
     },
     "files": [
       "dist/**/*",

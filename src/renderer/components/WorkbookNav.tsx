@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
-import type { TabState } from '../types';
+import type { RestoreState, TabState } from '../types';
 
 type Props = {
   tabs: TabState[];
   activeId: string | null;
+  restore: RestoreState;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onAdd: () => void;
@@ -21,7 +22,7 @@ type ContextMenuState = {
 const MENU_WIDTH = 184;
 const MENU_HEIGHT = 40;
 
-export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }: Props) {
+export default function WorkbookNav({ tabs, activeId, restore, onSelect, onClose, onAdd }: Props) {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'fail'>('idle');
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +91,11 @@ export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }
     }, 600);
   };
 
+  const restoring = restore.phase === 'loading';
+  // 恢复期间：已就绪的工作簿照常显示，剩余位置用骨架项占位，
+  // 让用户一眼看出「还有 Excel 正在打开」，而不是「没有绑定任何 Excel」。
+  const remaining = restoring ? Math.max(0, (restore.total || 1) - tabs.length) : 0;
+
   return (
     <aside className="workbook-nav">
       <div
@@ -109,45 +115,65 @@ export default function WorkbookNav({ tabs, activeId, onSelect, onClose, onAdd }
       </div>
 
       <nav className="nav-list">
-        {tabs.length === 0 ? (
+        {tabs.length === 0 && !restoring && (
           <p className="nav-empty">还没有绑定 Excel。点击右上角 + 添加。</p>
-        ) : (
-          tabs.map((tab) => (
-            <div
-              key={tab.id}
-              className={`nav-item${tab.id === activeId ? ' active' : ''}`}
-              title={`${tab.name}\n${tab.path}`}
-              onClick={() => onSelect(tab.id)}
-              onContextMenu={(event) => openMenu(event, tab)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') onSelect(tab.id);
-              }}
-            >
-              <span className="nav-item-icon">▤</span>
-              <span className="nav-item-text">
-                <span className="nav-item-name">{tab.name}</span>
-                <span className="nav-item-path">{tab.path}</span>
-              </span>
-              <button
-                type="button"
-                className="nav-close no-drag"
-                title="关闭这个工作簿"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onClose(tab.id);
-                }}
-                onContextMenu={(event) => event.stopPropagation()}
-              >
-                ×
-              </button>
-            </div>
-          ))
         )}
+
+        {tabs.map((tab) => (
+          <div
+            key={tab.id}
+            className={`nav-item${tab.id === activeId ? ' active' : ''}`}
+            title={`${tab.name}\n${tab.path}`}
+            onClick={() => onSelect(tab.id)}
+            onContextMenu={(event) => openMenu(event, tab)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') onSelect(tab.id);
+            }}
+          >
+            <span className="nav-item-icon">▤</span>
+            <span className="nav-item-text">
+              <span className="nav-item-name">{tab.name}</span>
+              <span className="nav-item-path">{tab.path}</span>
+            </span>
+            <button
+              type="button"
+              className="nav-close no-drag"
+              title="关闭这个工作簿"
+              onClick={(event) => {
+                event.stopPropagation();
+                onClose(tab.id);
+              }}
+              onContextMenu={(event) => event.stopPropagation()}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+
+        {Array.from({ length: remaining }, (_, index) => (
+          <div key={`restoring-${index}`} className="nav-item nav-restoring" title="正在打开 Excel…">
+            <span className="nav-item-icon">
+              <span className="nav-spinner" />
+            </span>
+            <span className="nav-item-text">
+              <span className="nav-item-name">正在打开工作簿…</span>
+              <span className="nav-item-path">
+                {index === 0 && restore.current ? restore.current : '准备中…'}
+              </span>
+            </span>
+          </div>
+        ))}
       </nav>
 
-      <div className="nav-foot">MyWorkBench</div>
+      <div className="nav-foot">
+        {restoring
+          ? restore.total > 0
+            ? `已就绪 ${restore.done} / ${restore.total}`
+            : '正在恢复…'
+          : 'MyWorkBench'}
+      </div>
 
       {menu &&
         createPortal(

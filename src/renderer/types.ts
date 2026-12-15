@@ -1,5 +1,14 @@
 export type CellValue = string | number | boolean | null;
 
+/** 启动时的会话恢复进度，用于把「正在加载」和「没有绑定 Excel」区分开。 */
+export type RestoreState = {
+  phase: 'idle' | 'loading' | 'done';
+  total: number;
+  done: number;
+  current: string;
+  failed: string[];
+};
+
 export type ConditionalRule = {
   id: string;
   column: string;
@@ -14,6 +23,8 @@ export type ViewConfig = {
   groupBy: string | null;
   selectedCategories: string[] | null;
   sortByGroup: boolean;
+  /** 是否以分组标题行的方式展示（飞书式分组）；仅对下拉验证列生效 */
+  groupView?: boolean;
   conditionalFormats: ConditionalRule[];
 };
 

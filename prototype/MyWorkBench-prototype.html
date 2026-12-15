@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MyWorkBench 界面原型</title>
+<style>
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  font-size: 13px;
+  color: #1f2937;
+  background: #f5f6f8;
+  --border: #e2e5ea;
+  --accent: #2563eb;
+  --muted: #6b7280;
+}
+* { box-sizing: border-box; }
+body, html { width: 100%; height: 100%; margin: 0; }
+button, input, select { font: inherit; }
+.app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.workspace { flex: 1; display: flex; min-height: 0; }
+
+/* 左侧工作簿导航 */
+.workbook-nav {
+  width: 232px; min-width: 232px; background: #fff;
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.nav-header {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 42px; min-height: 42px; padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--border); user-select: none;
+}
+.nav-title { font-weight: 600; }
+.nav-add {
+  width: 26px; height: 26px; border: 1px dashed #cbd5e1; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1;
+}
+.nav-add:hover { border-color: var(--accent); color: var(--accent); }
+.nav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; }
+.nav-item {
+  display: flex; align-items: center; gap: 8px; padding: 8px;
+  border: 1px solid transparent; border-radius: 6px; color: var(--muted); cursor: pointer; outline: none;
+}
+.nav-item:hover { background: #f3f4f6; }
+.nav-item.active { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.nav-item-icon { font-size: 12px; opacity: .7; }
+.nav-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nav-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.nav-item-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #9ca3af; }
+.nav-close { flex: none; border: none; background: transparent; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; }
+.nav-close:hover { color: #b91c1c; }
+.nav-foot { padding: 8px 12px; border-top: 1px solid var(--border); color: #9ca3af; font-size: 11px; text-align: center; }
+
+/* 主区 */
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.toolbar { background: #fff; border-bottom: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.toolbar-row { display: flex; align-items: center; gap: 8px; }
+.toolbar-secondary { border-top: 1px solid #f1f2f4; padding-top: 8px; }
+.toolbar-spacer { flex: 1; }
+.toolbar-label { color: var(--muted); font-size: 12px; }
+.button, .primary { height: 28px; padding: 0 12px; border-radius: 5px; cursor: pointer; border: 1px solid #d1d5db; background: #fff; color: #374151; }
+.button:hover { border-color: #9ca3af; }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.primary:hover { background: #1d4ed8; }
+.window-controls { display: flex; align-items: center; gap: 2px; }
+.window-button { width: 28px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
+.window-button:hover { background: #e5e7eb; color: #111827; }
+.window-button.close:hover { background: #e81123; border-color: #e81123; color: #fff; }
+.rule-list { display: flex; gap: 6px; flex-wrap: wrap; }
+.rule-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: #f9fafb; font-size: 11px; white-space: nowrap; }
+.rule-chip i { width: 9px; height: 9px; border-radius: 2px; border: 1px solid rgba(0,0,0,.12); }
+.rule-chip button { border: none; background: transparent; cursor: pointer; color: var(--muted); padding: 0 0 0 2px; font-size: 13px; line-height: 1; }
+
+/* 表格容器 */
+.grid-wrap { flex: 1; min-height: 0; padding: 10px 12px; overflow: auto; background: #f5f6f8; }
+.grid {
+  --row-h: 34px;
+  display: inline-block; min-width: 100%; background: #fff;
+  border: 1px solid var(--border); border-radius: 4px; overflow: hidden;
+}
+table.grid-table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+.grid-table th, .grid-table td {
+  border-right: 1px solid #e2e5ea; border-bottom: 1px solid #e2e5ea;
+  padding: 6px 8px; vertical-align: top; text-align: left;
+  line-height: 1.5; font-size: 12px;
+}
+.grid-table th { background: #fafbfc; font-weight: 600; height: 32px; padding: 0 8px; vertical-align: middle; position: sticky; top: 0; z-index: 5; white-space: nowrap; }
+.grid-table th .column-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.grid-table th .column-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid-table th .column-header-menu {
+  flex: none; width: 18px; height: 18px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; line-height: 1;
+}
+.grid-table th .column-header-menu:hover { background: #e5e7eb; color: var(--accent); }
+.grid-table th .column-header-menu.active { background: #eff6ff; color: var(--accent); }
+.row-num { color: #9ca3af; background: #f9fafb; text-align: center !important; padding: 0 4px !important; width: 44px; user-select: none; }
+.cell-wrap { white-space: pre-wrap; word-break: break-word; }
+.cell-locked { color: #374151; }
+.cell-hint { color: #b91c1c; font-weight: 600; }
+td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* 分组标题行 */
+.group-header-row td {
+  padding: 0 !important; background: #eef2f7;
+  border-top: 1px solid #d7dde6; border-bottom: 1px solid #d7dde6;
+}
+.group-header-inner {
+  display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 12px;
+  font-weight: 600; font-size: 13px; color: #1f2937; user-select: none;
+}
+.group-header-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-header-count { color: #6b7280; font-size: 11px; font-weight: 400; }
+.group-caret { color: #6b7280; font-size: 11px; }
+
+/* 列头菜单 */
+.column-menu {
+  position: fixed; z-index: 1000; width: 260px; max-height: 420px; overflow-y: auto;
+  padding: 6px; border: 1px solid var(--border); border-radius: 8px;
+  background: #fff; box-shadow: 0 8px 24px rgba(15,23,42,.16); font-size: 12px;
+}
+.column-menu-title { padding: 6px 8px; border-bottom: 1px solid var(--border); font-weight: 600; }
+.column-menu-actions { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid #f1f2f4; }
+.column-menu-list { display: flex; flex-direction: column; padding-top: 4px; }
+.column-menu-empty { padding: 10px 8px; color: var(--muted); }
+.column-menu-footer { display: flex; justify-content: space-between; padding: 6px 8px 2px; border-top: 1px solid #f1f2f4; }
+.link-button { border: none; background: transparent; color: var(--accent); cursor: pointer; padding: 0; font-size: 12px; }
+.link-button:disabled { color: #9ca3af; cursor: default; }
+.mini-check { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.category-item { display: flex; align-items: center; gap: 7px; padding: 5px 2px; border-radius: 4px; cursor: pointer; }
+.category-item:hover { background: #f3f4f6; }
+.category-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.category-count { color: #9ca3af; font-size: 11px; }
+
+/* 状态栏 */
+.statusbar {
+  height: 28px; min-height: 28px; display: flex; align-items: center; gap: 6px;
+  padding: 0 12px; border-top: 1px solid var(--border); background: #fff;
+  color: var(--muted); font-size: 11px;
+}
+.status-sep { color: #d1d5db; }
+.select { height: 24px; padding: 0 6px; border: 1px solid #d1d5db; border-radius: 5px; background: #fff; color: #1f2937; font-size: 11px; }
+
+/* 多行编辑弹窗 */
+.editor-popup {
+  position: fixed; z-index: 1500; background: #fff; border: 1px solid var(--accent);
+  border-radius: 4px; box-shadow: 0 6px 20px rgba(15,23,42,.2); padding: 2px;
+}
+.editor-popup textarea {
+  width: 100%; height: 100%; border: none; outline: none; resize: vertical;
+  font: inherit; font-size: 12px; line-height: 1.5; padding: 4px; box-sizing: border-box;
+}
+
+/* 规则弹窗 */
+.modal-mask { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgba(15,23,42,.32); }
+.modal { width: 360px; padding: 18px; border-radius: 10px; background: #fff; box-shadow: 0 18px 48px rgba(15,23,42,.22); }
+.modal-title { margin-bottom: 14px; font-size: 14px; font-weight: 600; color: #111827; }
+.modal-body { display: flex; flex-direction: column; gap: 10px; }
+.modal-field { display: flex; align-items: center; gap: 10px; }
+.modal-field > span { flex: none; width: 56px; font-size: 12px; color: var(--muted); }
+.modal-field .select, .modal-field .input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #d1d5db; border-radius: 5px; }
+.modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* 原型提示条 */
+.proto-tip {
+  position: fixed; right: 16px; bottom: 40px; z-index: 3000;
+  background: #1f2937; color: #fff; font-size: 11px; line-height: 1.6;
+  padding: 8px 12px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+  opacity: .92; max-width: 260px;
+}
+.proto-tip b { color: #93c5fd; }
+.proto-tip .x { cursor: pointer; float: right; margin-left: 8px; opacity: .7; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="workspace">
+    <aside class="workbook-nav">
+      <div class="nav-header" title="拖动窗口 / 双击最大化或还原">
+        <span class="nav-title">工作簿</span>
+        <button class="nav-add" title="绑定 Excel 文件">+</button>
+      </div>
+      <nav class="nav-list" id="navList"></nav>
+      <div class="nav-foot">MyWorkBench · 原型</div>
+    </aside>
+
+    <main class="main">
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <button class="button" id="addRuleBtn">添加规则</button>
+          <div class="toolbar-spacer"></div>
+          <button class="button" id="refreshBtn">刷新</button>
+          <button class="primary" id="saveBtn">保存 Excel</button>
+          <div class="window-controls">
+            <button class="window-button" title="最小化">─</button>
+            <button class="window-button" title="最大化 / 还原">□</button>
+            <button class="window-button close" title="关闭">×</button>
+          </div>
+        </div>
+        <div class="toolbar-row toolbar-secondary" id="ruleBar" style="display:none">
+          <span class="toolbar-label">条件格式</span>
+          <div class="rule-list" id="ruleList"></div>
+        </div>
+      </div>
+
+      <div class="grid-wrap">
+        <div class="grid"><table class="grid-table" id="grid"></table></div>
+      </div>
+
+      <div class="statusbar">
+        <select class="select" id="sheetSelect"><option>股票池</option></select>
+        <span id="statusText">就绪</span>
+        <span class="status-sep">·</span>
+        <span id="rowColText"></span>
+        <span class="status-sep" id="groupSep" style="display:none">·</span>
+        <span id="groupStatus" style="display:none"></span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="proto-tip" id="protoTip">
+  <span class="x" id="tipX">×</span>
+  <b>原型交互提示</b><br>
+  · 点左侧工作簿切换<br>
+  · 点「状态 / 信号分类」表头的 ▾<br>
+  · 菜单里可分类、排序、开分组<br>
+  · 双击单元格弹出编辑框<br>
+  · 点「添加规则」试条件格式
+</div>
+
+<script>
+// ===== 真实列与数据（取自 股票分析结论.xlsx，仅演示用）=====
+const COLUMNS = ['股票名称','代码','状态','成本','持仓数量','分析日期','分析结果','信号分类'];
+const OPTION_COLS = ['状态','信号分类'];           // Excel 数据验证下拉列 → 表头显示 ▾
+const COL_WIDTH = [110,104,72,70,84,104,470,150]; // 列宽（px）
+
+const DATA = [
+ {r:2,  c:['伊利股份','600887.SH','观望','','','2026-12-11','【观望】持有观察（P_F 110.56%，base=卖出提示）\n双锚一致｜冻结区间[25.15, 33.58]｜P_R 95.10%｜Slope20 +2.56','持有观察']},
+ {r:3,  c:['分众传媒','002027.SZ','观望','','','2026-12-11','【观望】卖出提示（P_F 98.06%，base=卖出提示）\n双锚一致｜冻结区间[4.65, 5.68]｜P_R 98.06%｜Slope20 -0.04%','卖出提示']},
+ {r:4,  c:['紫金矿业','601899.SH','观望','','','2026-12-11','【观望】关注（趋势仍偏弱）（P_F 14.53%，base=买入关注）\n双锚一致｜冻结区间[22.97, 35.016]｜P_R 14.53%','关注（趋势仍偏弱）']},
+ {r:5,  c:['招商银行','600036.SH','观望','','','2026-12-11','【观望】观望（P_F 77.04%，base=观望）\n双锚一致｜冻结区间[37.99, 44]｜P_R 76.21%｜Slope20 -0.25%','观望']},
+ {r:6,  c:['盐湖股份','000792.SZ','观望','','','2026-12-11','【观望】观望（P_F 30.26%，base=观望）\n双锚一致｜冻结区间[21.04, 29.5]｜P_R 30.26%｜Slope20 +1.08%','观望']},
+ {r:7,  c:['恒瑞医药','600276.SH','持有','47.251','100','2026-12-11','【持有】浮盈亏 +2.92%（+137.90元）｜市值 4863.00元 占比56.82%｜成本 47.251 × 100股\n信号：观望（P_F 46.20%）','观望']},
+ {r:8,  c:['中国核电','601985.SH','观望','','','2026-12-11','【观望】观望（P_F 77.17%，base=观望）\n双锚一致｜冻结区间[8.692, 10.05]｜P_R 77.17%','观望']},
+ {r:9,  c:['长江电力','600900.SH','观望','','','2026-12-11','【观望】观望（P_F 67.46%，base=观望）\n双锚一致｜冻结区间[27.75, 31.96]｜P_R 67.46%','观望']},
+ {r:10, c:['华东医药','000963.SZ','观望','','','2026-12-11','【观望】关注（趋势仍偏弱）（P_F 15.83%，base=买入关注）\n双锚一致｜冻结区间[23.34, 30.921]｜P_R 19.42%','关注（趋势仍偏弱）']},
+ {r:11, c:['海尔智家','600690.SH','观望','','','2026-12-11','【观望】持有观察（P_F 117.94%，base=卖出提示）\n双锚一致｜冻结区间[19.36, 23.15]｜P_R 117.94%','持有观察']},
+ {r:12, c:['中国太保','601601.SH','观望','','','2026-12-11','【观望】卖出提示（P_F 86.12%，base=卖出提示）\n双锚一致｜冻结区间[28.18, 33.8]｜P_R 83.88%','卖出提示']},
+ {r:13, c:['中国电信','601728.SH','观望','','','2026-12-11','【观望】观望（P_F 61.99%，base=观望）\n双锚一致｜冻结区间[5.867, 7.34]｜P_R 57.49%','观望']},
+ {r:14, c:['双汇发展','000895.SZ','观望','','','2026-12-11','【观望】持有观察（P_F 112.81%，base=卖出提示）\n双锚一致｜冻结区间[23.18, 26.85]｜P_R 93.88%','持有观察']},
+ {r:15, c:['国电南瑞','600406.SH','观望','','','2026-12-11','【观望】卖出提示（P_F 94.26%，base=卖出提示）\n双锚一致｜冻结区间[21.805, 24.94]｜P_R 94.26%','卖出提示']},
+ {r:16, c:['宝钢股份','600019.SH','观望','','','2026-12-11','【观望】观望（P_F 66.05%，base=观望）\n双锚一致｜冻结区间[5.545, 6.34]｜P_R 66.05%','观望']},
+ {r:17, c:['海康威视','002415.SZ','观望','','','2026-12-11','【观望】观望（P_F 45.47%，base=观望）\n双锚一致｜冻结区间[32.11, 38.026]｜P_R 45.47%','观望']},
+ {r:18, c:['顺丰控股','002352.SZ','观望','','','2026-12-11','【观望】观望（P_F 68.65%，base=观望）\n双锚一致｜冻结区间[30.28, 34.65]｜P_R 68.65%','观望']},
+ {r:19, c:['中国中车','601766.SH','观望','','','2026-12-11','【观望】持有观察（P_F 100.90%，base=卖出提示）\n双锚一致｜冻结区间[5.666, 6.78]｜P_R 90.35%','持有观察']},
+ {r:20, c:['上海机场','600009.SH','观望','','','2026-12-11','【观望】卖出提示（P_F 96.97%，base=卖出提示）\n双锚一致｜冻结区间[22.36, 25]｜P_R 95.52%','卖出提示']},
+ {r:21, c:['潍柴动力','000338.SZ','观望','','','2026-12-11','【观望】待人工复核（P_F 2.79%，base=买入关注）\n双锚一致｜冻结区间[18.03, 30.925]｜P_R 2.79%','待人工复核']},
+ {r:22, c:['上汽集团','600104.SH','持有','9.693','400','2026-12-11','【持有】浮盈亏 -4.67%（-181.20元）｜市值 3696.00元 占比43.18%｜成本 9.693 × 400股\n信号：谨慎/暂缓（P_F -14.8%）','谨慎/暂缓']},
+ {r:23, c:['三一重工','600031.SH','观望','','','2026-12-11','【观望】观望（P_F 43.81%，base=观望）\n双锚一致｜冻结区间[16.95, 20.83]｜P_R 43.81%','观望']},
+ {r:24, c:['中国神华','601088.SH','观望','','','2026-12-11','【观望】观望（P_F 75.09%，base=观望）\n双锚一致｜冻结区间[42.161, 53]｜P_R 75.09%','观望']},
+ {r:25, c:['中国石化','600028.SH','观望','','','2026-12-11','【观望】观望（P_F 62.43%，base=观望）\n双锚一致｜冻结区间[4.886, 6.03]｜P_R 62.43%','观望']},
+ {r:26, c:['京东方Ａ','000725.SZ','观望','','','2026-12-11','【观望】待人工复核（P_F 6.99%，base=买入关注）\n双锚一致｜冻结区间[4.18, 6.47]｜P_R 6.99%','待人工复核']},
+];
+
+const WORKBOOKS = [
+  {name:'股票分析结论.xlsx', path:'D:\\CloudSpace\\workplace\\automation-2026-12-08-09-53-43\\股票分析结论.xlsx'},
+  {name:'分组视图测试.xlsx',  path:'D:\\CloudSpace\\workplace\\samples\\分组视图测试.xlsx'},
+];
+
+// ===== 状态 =====
+const state = {
+  activeWorkbook: 0,
+  groupBy: null,           // 分组/分类依据列
+  selected: null,          // 选中的类别；null = 全部
+  sortGroup: false,        // 按分类排序
+  groupView: false,        // 飞书式分组显示（分组标题行）
+  rules: [ {col:'状态', op:'eq', val:'持有', color:'#ffd8a8'} ],  // 条件格式示例
+  menu: null,              // {col, top, left}
+  selectedCell: null,
+};
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s).replace(/[&<>"]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
+function label(row, colIdx){ const v = row.c[colIdx]; return (v===''||v==null) ? '（空）' : v; }
+function colIdx(name){ return COLUMNS.indexOf(name); }
+function tint(hex){
+  const v = hex.replace('#','');
+  const r = parseInt(v.slice(0,2),16), g = parseInt(v.slice(2,4),16), b = parseInt(v.slice(4,6),16);
+  return `rgba(${r}, ${g}, ${b}, 0.6)`;
+}
+
+// ===== 渲染左侧导航 =====
+function renderNav(){
+  $('navList').innerHTML = WORKBOOKS.map((w,i)=>`
+    <div class="nav-item ${i===state.activeWorkbook?'active':''}" data-wb="${i}" title="${esc(w.name)}\n${esc(w.path)}">
+      <span class="nav-item-icon">▤</span>
+      <span class="nav-item-text">
+        <span class="nav-item-name">${esc(w.name)}</span>
+        <span class="nav-item-path">${esc(w.path)}</span>
+      </span>
+      <button class="nav-close" title="关闭这个工作簿">×</button>
+    </div>`).join('');
+  $('navList').querySelectorAll('.nav-item').forEach(el=>{
+    el.addEventListener('click', ()=>{ state.activeWorkbook = +el.dataset.wb; renderNav(); setStatus('已切换工作簿'); });
+  });
+}
+
+// ===== 计算显示行 =====
+function displayRows(){
+  let rows = DATA.slice();
+  const gi = state.groupBy ? colIdx(state.groupBy) : -1;
+  if (gi >= 0 && state.selected){
+    rows = rows.filter(r => state.selected.includes(label(r, gi)));
+  }
+  if (gi >= 0 && (state.sortGroup || state.groupView)){
+    rows = [...rows].sort((a,b)=> label(a,gi).localeCompare(label(b,gi),'zh-CN',{numeric:true}));
+  }
+  if (state.groupView && gi >= 0) return rows;         // 分组视图：升序，组连续
+  return rows.reverse();                                // 普通视图：最新录入在最上
+}
+
+function rowRuleColor(row){
+  for (const rule of state.rules){
+    const ci = colIdx(rule.col);
+    if (ci < 0) continue;
+    const v = row.c[ci] || '';
+    let hit = false;
+    switch(rule.op){
+      case 'eq': hit = v === rule.val; break;
+      case 'neq': hit = v !== rule.val; break;
+      case 'contains': hit = v.includes(rule.val); break;
+      case 'gt': hit = parseFloat(v) > parseFloat(rule.val); break;
+      case 'lt': hit = parseFloat(v) < parseFloat(rule.val); break;
+    }
+    if (hit) return tint(rule.color);
+  }
+  return '';
+}
+
+// ===== 渲染表格 =====
+function renderGrid(){
+  const gi = state.groupBy ? colIdx(state.groupBy) : -1;
+  const rows = displayRows();
+  const totalW = 44 + COL_WIDTH.reduce((a,b)=>a+b,0);
+
+  let html = '<colgroup><col style="width:44px">' + COL_WIDTH.map(w=>`<col style="width:${w}px">`).join('') + '</colgroup>';
+  html += '<thead><tr><th class="row-num">行</th>' + COLUMNS.map((c,i)=>{
+    const isOpt = OPTION_COLS.includes(c);
+    const active = state.menu && state.menu.col === c;
+    return `<th style="width:${COL_WIDTH[i]}px"><div class="column-header">
+      <span class="column-header-title" title="${esc(c)}">${esc(c)}</span>
+      ${isOpt?`<button class="column-header-menu ${active?'active':''}" data-openmenu="${i}" title="分类">▾</button>`:''}
+    </div></th>`;
+  }).join('') + '</tr></thead>';
+
+  html += '<tbody>';
+  let lastGroup = null;
+  for (const row of rows){
+    if (state.groupView && gi >= 0){
+      const g = label(row, gi);
+      if (g !== lastGroup){
+        const count = rows.filter(r=>label(r,gi)===g).length;
+        html += `<tr class="group-header-row"><td colspan="${COLUMNS.length+1}">
+          <div class="group-header-inner">
+            <span class="group-caret">▾</span>
+            <span class="group-header-name" title="${esc(g)}">${esc(g)}</span>
+            <span class="group-header-count">${count} 条记录</span>
+          </div></td></tr>`;
+        lastGroup = g;
+      }
+    }
+    const bg = rowRuleColor(row);
+    const trStyle = bg ? ` style="background:${bg}"` : '';
+    html += `<tr data-row="${row.r}"${trStyle}><td class="row-num">${row.r}</td>`;
+    for (let i=0;i<COLUMNS.length;i++){
+      const v = row.c[i] || '';
+      let cls = 'cell-wrap';
+      if (v.startsWith('【持有】')) cls += ' cell-hint';
+      html += `<td class="${cls}" data-row="${row.r}" data-col="${i}" title="双击编辑">${esc(v)}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody>';
+  $('grid').innerHTML = html;
+
+  // 菜单按钮事件
+  $('grid').querySelectorAll('[data-openmenu]').forEach(b=>{
+    b.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      const i = +b.dataset.openmenu;
+      openMenu(COLUMNS[i], b.getBoundingClientRect());
+    });
+  });
+  // 单元格事件
+  $('grid').querySelectorAll('td[data-col]').forEach(td=>{
+    td.addEventListener('click', ()=>{
+      document.querySelectorAll('td.sel').forEach(x=>x.classList.remove('sel'));
+      td.classList.add('sel');
+      state.selectedCell = {row:+td.dataset.row, col:+td.dataset.col, el:td};
+    });
+    td.addEventListener('dblclick', ()=> openEditor(td));
+  });
+
+  // 状态栏
+  $('rowColText').textContent = `${DATA.length} 行 / ${COLUMNS.length} 列`;
+  if (state.groupBy){
+    $('groupSep').style.display = '';
+    $('groupStatus').style.display = '';
+    $('groupStatus').textContent = `按 ${state.groupBy} ${state.groupView?'分组':'分类'}，显示 ${rows.length} 行`;
+  } else {
+    $('groupSep').style.display = 'none';
+    $('groupStatus').style.display = 'none';
+  }
+}
+
+function setStatus(t){ $('statusText').textContent = t; }
+
+// ===== 列头菜单 =====
+function menuCategories(col){
+  const ci = colIdx(col), map = new Map();
+  DATA.forEach(r=>{ const k = label(r,ci); map.set(k,(map.get(k)||0)+1); });
+  return [...map.entries()].sort((a,b)=>a[0].localeCompare(b[0],'zh-CN',{numeric:true}));
+}
+function openMenu(col, rect){
+  state.menu = {col, top:rect.bottom+4, left:Math.min(rect.left, window.innerWidth-270)};
+  renderMenu();
+}
+function renderMenu(){
+  document.querySelectorAll('.column-menu').forEach(m=>m.remove());
+  if (!state.menu) return;
+  const {col, top, left} = state.menu;
+  const cats = menuCategories(col);
+  const selected = state.groupBy===col ? state.selected : null;
+  const isGrouping = state.groupBy===col;
+  const isGroupView = state.groupView && state.groupBy===col;
+  const el = document.createElement('div');
+  el.className = 'column-menu';
+  el.style.top = top+'px'; el.style.left = left+'px';
+  el.innerHTML = `
+    <div class="column-menu-title">${esc(col)}</div>
+    <div class="column-menu-actions">
+      <button class="link-button" id="mGroup" ${isGrouping?'disabled':''}>${isGrouping?'已按此列分类':'按此列分类'}</button>
+      <label class="mini-check"><input type="checkbox" id="mSort" ${state.sortGroup?'checked':''}> 按分类排序</label>
+    </div>
+    <div class="column-menu-actions">
+      <label class="mini-check"><input type="checkbox" id="mView" ${isGroupView?'checked':''}> 分组显示（按取值分成子表格）</label>
+    </div>
+    <div class="column-menu-list">
+      ${cats.map(([lb,n])=>`<label class="category-item">
+        <input type="checkbox" data-cat="${esc(lb)}" ${(!selected || selected.includes(lb))?'checked':''}>
+        <span class="category-name" title="${esc(lb)}">${esc(lb)}</span>
+        <span class="category-count">${n}</span></label>`).join('')}
+    </div>
+    <div class="column-menu-footer">
+      <button class="link-button" id="mAll">全选</button>
+      <button class="link-button" id="mNone">不分类</button>
+    </div>`;
+  document.body.appendChild(el);
+
+  $('mGroup').onclick = ()=>{ state.groupBy=col; state.selected=null; renderAll(); setStatus(`按「${col}」分类`); };
+  $('mSort').onchange = (e)=>{ state.groupBy=col; state.sortGroup=e.target.checked; renderAll(); };
+  $('mView').onchange = (e)=>{
+    state.groupBy = col;
+    if (state.groupBy===col && !state.selected) state.selected=null;
+    state.groupView = e.target.checked;
+    if (state.groupView) state.sortGroup = true;
+    renderAll();
+    setStatus(e.target.checked ? `已按「${col}」分组显示` : '已关闭分组显示');
+  };
+  el.querySelectorAll('[data-cat]').forEach(cb=>{
+    cb.onchange = ()=>{
+      const all = cats.map(x=>x[0]);
+      const cur = state.groupBy===col ? (state.selected||all) : all;
+      const lb = cb.dataset.cat;
+      const next = cb.checked ? [...new Set([...cur,lb])] : cur.filter(x=>x!==lb);
+      state.groupBy = col; state.selected = next; renderAll();
+    };
+  });
+  $('mAll').onclick = ()=>{ state.groupBy=col; state.selected=null; renderAll(); };
+  $('mNone').onclick = ()=>{ state.groupBy=null; state.selected=null; state.groupView=false; state.sortGroup=false; renderAll(); setStatus('已取消分类'); };
+}
+document.addEventListener('click', (e)=>{
+  if (state.menu && !e.target.closest('.column-menu') && !e.target.closest('[data-openmenu]')){
+    state.menu=null; renderMenu();
+  }
+});
+
+// ===== 多行编辑弹窗（宽度对齐列宽，高度随内容）=====
+function openEditor(td){
+  const r = +td.dataset.row, c = +td.dataset.col;
+  const row = DATA.find(x=>x.r===r);
+  const val = row.c[c] || '';
+  const rect = td.getBoundingClientRect();
+  const w = Math.max(160, COL_WIDTH[c]);
+  const lines = val.split('\n').length;
+  const h = Math.max(90, Math.min(8*20+24, lines*20+40));
+  const pop = document.createElement('div');
+  pop.className = 'editor-popup';
+  pop.style.cssText = `top:${rect.top}px;left:${rect.left}px;width:${w}px;height:${h}px;`;
+  pop.innerHTML = `<textarea spellcheck="false">${esc(val)}</textarea>`;
+  document.body.appendChild(pop);
+  const ta = pop.querySelector('textarea');
+  ta.focus(); ta.setSelectionRange(val.length,val.length);
+  ta.oninput = ()=>{ pop.style.height = Math.max(90, Math.min(180, ta.value.split('\n').length*20+40))+'px'; };
+  const close = (save)=>{
+    if (save){ row.c[c] = ta.value; renderGrid(); setStatus('已写回 Excel（写入后立即释放文件锁）'); }
+    pop.remove();
+  };
+  ta.onkeydown = (e)=>{ if (e.key==='Escape') close(false); if (e.key==='Enter'&&(e.ctrlKey||e.metaKey)) close(true); };
+  document.addEventListener('click', function outside(ev){
+    if (!pop.contains(ev.target) && ev.target!==td){ close(false); document.removeEventListener('click',outside); }
+  });
+}
+
+// ===== 条件格式规则 =====
+function renderRules(){
+  const bar = $('ruleBar');
+  bar.style.display = state.rules.length ? '' : 'none';
+  $('ruleList').innerHTML = state.rules.map((r,i)=>`<span class="rule-chip">
+    <i style="background:${r.color}"></i>${esc(r.col)} ${opText(r.op)} ${esc(r.val)}
+    <button data-delrule="${i}" title="删除规则">×</button></span>`).join('');
+  $('ruleList').querySelectorAll('[data-delrule]').forEach(b=>{
+    b.onclick = ()=>{ state.rules.splice(+b.dataset.delrule,1); renderRules(); renderGrid(); };
+  });
+}
+function opText(op){ return {eq:'等于',neq:'不等于',contains:'包含',gt:'大于',lt:'小于'}[op]; }
+
+$('addRuleBtn').onclick = ()=>{
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask';
+  mask.innerHTML = `<div class="modal">
+    <div class="modal-title">添加条件格式规则</div>
+    <div class="modal-body">
+      <label class="modal-field"><span>列</span><select class="select" id="rc">
+        ${COLUMNS.map(c=>`<option ${c==='状态'?'selected':''}>${c}</option>`).join('')}</select></label>
+      <label class="modal-field"><span>条件</span><select class="select" id="ro">
+        <option value="eq">等于</option><option value="neq">不等于</option>
+        <option value="contains">包含</option><option value="gt">大于</option><option value="lt">小于</option></select></label>
+      <label class="modal-field"><span>值</span><input class="input" id="rv" placeholder="要匹配的值" autofocus></label>
+      <label class="modal-field"><span>行背景色</span><input class="input" type="color" id="rk" value="#ffd8a8" style="flex:0 0 40px;padding:2px"></label>
+    </div>
+    <div class="modal-footer"><button class="button" id="rcancel">取消</button><button class="primary" id="rok">添加</button></div>
+  </div>`;
+  document.body.appendChild(mask);
+  $('rcancel').onclick = ()=>mask.remove();
+  mask.onclick = (e)=>{ if (e.target===mask) mask.remove(); };
+  $('rok').onclick = ()=>{
+    const val = $('rv').value.trim(); if (!val) return;
+    state.rules.push({col:$('rc').value, op:$('ro').value, val, color:$('rk').value});
+    mask.remove(); renderRules(); renderGrid(); setStatus('已添加条件格式规则');
+  };
+  $('rv').onkeydown = (e)=>{ if (e.key==='Enter') $('rok').click(); };
+  $('rv').focus();
+};
+$('saveBtn').onclick = ()=>setStatus('Excel 已保存（原型演示）');
+$('refreshBtn').onclick = ()=>{ renderGrid(); setStatus('已刷新'); };
+$('tipX').onclick = ()=>{ $('protoTip').style.display='none'; };
+
+function renderAll(){ renderMenu(); renderGrid(); renderRules(); }
+renderNav(); renderAll();
+</script>
+</body>
+</html>
